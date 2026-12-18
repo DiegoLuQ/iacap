@@ -4,8 +4,8 @@ node_modules
 .env
 .env.*
 !.env.example
-storage
-uploads
+/storage
+/uploads
 coverage
 *.log
 *.tmp

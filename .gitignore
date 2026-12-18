@@ -15,9 +15,9 @@ dist/
 !.env.example
 
 # Runtime storage & uploads
-storage/
-uploads/
-public/uploads/
+/storage/
+/uploads/
+/public/uploads/
 
 # Logs & temp files
 *.log
