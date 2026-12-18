@@ -1,0 +1,318 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum AdminRole {
+  ADMIN
+}
+
+enum PublishStatus {
+  DRAFT
+  PUBLISHED
+}
+
+enum EvaluationLevel {
+  BASICO
+  NORMAL
+  AVANZADO
+}
+
+model AdminUser {
+  id           String         @id @default(cuid())
+  name         String         @db.VarChar(120)
+  email        String         @unique @db.VarChar(190)
+  passwordHash String         @db.VarChar(255)
+  role         AdminRole      @default(ADMIN)
+  isActive     Boolean        @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  sessions     AdminSession[]
+
+  @@index([email])
+}
+
+model AdminSession {
+  id          String    @id @default(cuid())
+  adminUserId String
+  tokenHash   String    @unique @db.Char(64)
+  userAgent   String?   @db.VarChar(255)
+  ipAddress   String?   @db.VarChar(64)
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  adminUser AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([adminUserId])
+  @@index([expiresAt])
+}
+
+model CourseCategory {
+  id        String   @id @default(cuid())
+  name      String   @unique @db.VarChar(80)
+  slug      String   @unique @db.VarChar(100)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  courses   Course[]
+}
+
+model Course {
+  id          String           @id @default(cuid())
+  title       String           @db.VarChar(180)
+  slug        String           @unique @db.VarChar(180)
+  description String           @db.Text
+  coverImage  String?          @db.VarChar(500)
+  status      PublishStatus    @default(DRAFT)
+  position    Int              @default(0)
+  deletedAt   DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  levels      Level[]
+  evaluations Evaluation[]
+  categories  CourseCategory[]
+
+  @@index([status, deletedAt, position])
+}
+
+model Level {
+  id          String        @id @default(cuid())
+  courseId    String
+  title       String        @db.VarChar(180)
+  slug        String        @db.VarChar(180)
+  description String        @db.Text
+  position    Int           @default(0)
+  status      PublishStatus @default(DRAFT)
+  deletedAt   DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  course    Course     @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  topics    Topic[]
+  resources Resource[]
+  tools     Tool[]
+
+  @@unique([courseId, slug])
+  @@index([courseId, status, deletedAt, position])
+}
+
+model Topic {
+  id          String        @id @default(cuid())
+  levelId     String
+  title       String        @db.VarChar(180)
+  slug        String        @db.VarChar(180)
+  description String        @db.Text
+  coverImage  String?       @db.VarChar(500)
+  gallery     Json?
+  position    Int           @default(0)
+  status      PublishStatus @default(DRAFT)
+  deletedAt   DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  level   Level    @relation(fields: [levelId], references: [id], onDelete: Restrict)
+  lessons Lesson[]
+
+  @@unique([levelId, slug])
+  @@index([levelId, status, deletedAt, position])
+}
+
+model Lesson {
+  id               String        @id @default(cuid())
+  topicId          String
+  title            String        @db.VarChar(200)
+  slug             String        @db.VarChar(200)
+  summary          String        @db.Text
+  imageUrl         String?       @db.VarChar(500)
+  targetAudience   String?       @db.VarChar(40)
+  learningObjectives Json?
+  content          Json
+  activity         Json?
+  tools            Json?
+  miniQuiz         Json?
+  estimatedMinutes Int           @default(10)
+  position         Int           @default(0)
+  status           PublishStatus @default(DRAFT)
+  publishedAt      DateTime?
+  deletedAt        DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  topic            Topic               @relation(fields: [topicId], references: [id], onDelete: Restrict)
+  resources        Resource[]
+  quizAttempts     LessonQuizAttempt[]
+
+  @@unique([topicId, slug])
+  @@index([topicId, status, deletedAt, position])
+  @@index([publishedAt])
+}
+
+model Resource {
+  id               String    @id @default(cuid())
+  levelId          String?
+  lessonId         String?
+  toolId           String?
+  toolPosition     Int       @default(0)
+  category         String?   @db.VarChar(80)
+  title            String    @db.VarChar(200)
+  description      String?   @db.Text
+  externalUrl      String?   @db.VarChar(1000)
+  originalFilename String?   @db.VarChar(255)
+  storedFilename   String?   @unique @db.VarChar(255)
+  storagePath      String?   @db.VarChar(500)
+  mimeType         String?   @db.VarChar(120)
+  fileSize         Int       @default(0)
+  extension        String    @db.VarChar(20)
+  usageGuide       Json?
+  deletedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  level  Level?  @relation(fields: [levelId], references: [id], onDelete: SetNull)
+  lesson Lesson? @relation(fields: [lessonId], references: [id], onDelete: SetNull)
+  tool   Tool?   @relation(fields: [toolId], references: [id], onDelete: SetNull)
+
+  @@index([levelId, deletedAt])
+  @@index([lessonId, deletedAt])
+  @@index([toolId, deletedAt])
+  @@index([extension])
+}
+
+model Participant {
+  id              String              @id @default(cuid())
+  rut             String              @unique @db.VarChar(15)
+  fullName        String              @db.VarChar(150)
+  lastAccessAt    DateTime            @default(now())
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  attempts        EvaluationAttempt[]
+  lessonQuizzes   LessonQuizAttempt[]
+  repetitiveTasks RepetitiveTask[]
+
+  @@index([rut])
+}
+
+model RepetitiveTask {
+  id            String      @id @default(cuid())
+  participantId String
+  rut           String      @db.VarChar(15)
+  fullName      String      @db.VarChar(150)
+  taskText      String      @db.Text
+  frequency     String?     @db.VarChar(60)
+  createdAt     DateTime    @default(now())
+
+  participant   Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@index([participantId, createdAt])
+  @@index([createdAt])
+}
+
+model LessonQuizAttempt {
+  id             String   @id @default(cuid())
+  lessonId       String
+  participantId  String
+  rut            String   @db.VarChar(15)
+  fullName       String   @db.VarChar(150)
+  score          Int
+  totalQuestions Int
+  passed         Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  lesson      Lesson      @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  participant Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@index([participantId, lessonId, passed])
+  @@index([lessonId, createdAt])
+}
+
+model Tool {
+  id          String        @id @default(cuid())
+  name        String        @db.VarChar(120)
+  slug        String        @unique @db.VarChar(140)
+  category    String        @db.VarChar(80)
+  description String        @db.Text
+  howToUse    String?       @db.Text
+  url         String        @db.VarChar(500)
+  imageUrl    String?       @db.VarChar(500)
+  videoUrl    String?       @db.VarChar(500)
+  images      Json?
+  content     Json?
+  status      PublishStatus @default(DRAFT)
+  position    Int           @default(0)
+  deletedAt   DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  resources   Resource[]
+  levels      Level[]
+
+  @@index([status, deletedAt, position])
+}
+
+model Evaluation {
+  id          String               @id @default(cuid())
+  courseId    String?
+  title       String               @db.VarChar(200)
+  slug        String               @unique @db.VarChar(200)
+  description String               @db.Text
+  level       EvaluationLevel      @default(BASICO)
+  status      PublishStatus        @default(DRAFT)
+  deletedAt   DateTime?
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  course    Course?              @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  questions EvaluationQuestion[]
+  attempts  EvaluationAttempt[]
+
+  @@index([status, level, deletedAt])
+}
+
+model EvaluationQuestion {
+  id           String             @id @default(cuid())
+  evaluationId String
+  prompt       String             @db.Text
+  position     Int                @default(0)
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @updatedAt
+
+  evaluation Evaluation         @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  options    EvaluationOption[]
+
+  @@index([evaluationId, position])
+}
+
+model EvaluationOption {
+  id          String  @id @default(cuid())
+  questionId  String
+  text        String  @db.VarChar(500)
+  isCorrect   Boolean @default(false)
+  explanation String? @db.Text
+  position    Int     @default(0)
+
+  question EvaluationQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([questionId, position])
+}
+
+model EvaluationAttempt {
+  id             String   @id @default(cuid())
+  evaluationId   String
+  participantId  String?
+  rut            String   @db.VarChar(15)
+  fullName       String   @db.VarChar(150)
+  score          Int
+  totalQuestions Int
+  answers        Json
+  createdAt      DateTime @default(now())
+
+  evaluation  Evaluation   @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  participant Participant? @relation(fields: [participantId], references: [id], onDelete: SetNull)
+
+  @@index([evaluationId, createdAt])
+  @@index([rut])
+}
