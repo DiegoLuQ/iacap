@@ -2,7 +2,7 @@
 
 import { ChevronLeft, ChevronRight, Images, X, ZoomIn } from "lucide-react";
 import { useEffect, useState } from "react";
-import { normalizeGuideImages } from "@/components/public/ResourceUsageButton";
+import { normalizeGuideImages } from "@/lib/resource-utils";
 
 export function TopicImageCarousel({
   topicTitle,

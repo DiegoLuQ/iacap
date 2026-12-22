@@ -2,10 +2,8 @@
 
 import { Download, ExternalLink, FileText, FolderOpen, Link2 } from "lucide-react";
 import { useMemo, useState } from "react";
-import {
-  buildResourceFiles,
-  ResourceUsageButton,
-} from "@/components/public/ResourceUsageButton";
+import { ResourceUsageButton } from "@/components/public/ResourceUsageButton";
+import { buildResourceFiles } from "@/lib/resource-utils";
 import { formatBytes } from "@/lib/utils";
 
 export interface PublicCatalogResource {

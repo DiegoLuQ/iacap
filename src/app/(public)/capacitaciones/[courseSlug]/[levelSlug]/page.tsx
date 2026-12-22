@@ -12,10 +12,8 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import {
-  buildResourceFiles,
-  ResourceUsageButton,
-} from "@/components/public/ResourceUsageButton";
+import { ResourceUsageButton } from "@/components/public/ResourceUsageButton";
+import { buildResourceFiles } from "@/lib/resource-utils";
 import { getCurrentParticipant } from "@/lib/participant";
 import { formatBytes } from "@/lib/utils";
 import {

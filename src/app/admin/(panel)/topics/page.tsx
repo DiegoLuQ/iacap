@@ -18,7 +18,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   normalizeGuideImages,
   type GuideImageItem,
-} from "@/components/public/ResourceUsageButton";
+} from "@/lib/resource-utils";
 import {
   ImageAspectSelector,
   type ImageAspectOption,

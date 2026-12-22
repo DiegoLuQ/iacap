@@ -22,7 +22,7 @@ import {
   normalizeUsageGuides,
   type GuideImageItem,
   type ResourceUsageGuide,
-} from "@/components/public/ResourceUsageButton";
+} from "@/lib/resource-utils";
 import {
   ImageAspectSelector,
   type ImageAspectOption,

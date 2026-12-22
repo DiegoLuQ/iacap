@@ -13,10 +13,8 @@ import {
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { TiptapRenderer } from "@/components/editor/TiptapRenderer";
-import {
-  buildResourceFiles,
-  ResourceUsageButton,
-} from "@/components/public/ResourceUsageButton";
+import { ResourceUsageButton } from "@/components/public/ResourceUsageButton";
+import { buildResourceFiles } from "@/lib/resource-utils";
 import { formatBytes } from "@/lib/utils";
 import { getPublishedToolBySlug } from "@/server/repositories/public-catalog";
 
