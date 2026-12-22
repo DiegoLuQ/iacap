@@ -173,14 +173,32 @@ model Resource {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  level  Level?  @relation(fields: [levelId], references: [id], onDelete: SetNull)
-  lesson Lesson? @relation(fields: [lessonId], references: [id], onDelete: SetNull)
-  tool   Tool?   @relation(fields: [toolId], references: [id], onDelete: SetNull)
+  level       Level?               @relation(fields: [levelId], references: [id], onDelete: SetNull)
+  lesson      Lesson?              @relation(fields: [lessonId], references: [id], onDelete: SetNull)
+  tool        Tool?                @relation(fields: [toolId], references: [id], onDelete: SetNull)
+  attachments ResourceAttachment[]
 
   @@index([levelId, deletedAt])
   @@index([lessonId, deletedAt])
   @@index([toolId, deletedAt])
   @@index([extension])
+}
+
+model ResourceAttachment {
+  id               String   @id @default(cuid())
+  resourceId       String
+  originalFilename String   @db.VarChar(255)
+  storedFilename   String   @unique @db.VarChar(255)
+  storagePath      String   @db.VarChar(500)
+  mimeType         String   @db.VarChar(120)
+  fileSize         Int
+  extension        String   @db.VarChar(20)
+  position         Int      @default(0)
+  createdAt        DateTime @default(now())
+
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@index([resourceId, position])
 }
 
 model Participant {

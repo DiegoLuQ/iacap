@@ -7,12 +7,8 @@ import {
   resourceLinkSchema,
   resourceUsageGuidesSchema,
 } from "@/lib/validations/schemas";
-import { validateUploadedFile } from "@/server/storage/file-validator";
-import {
-  optimizeImageToWebp,
-  parseImageAspectRatio,
-} from "@/server/storage/image-optimizer";
-import { storageProvider, type StorageFolder } from "@/server/storage/local-storage";
+import { parseImageAspectRatio } from "@/server/storage/image-optimizer";
+import { processAndSaveResourceFile } from "@/server/storage/resource-file-helper";
 
 export async function GET(request: NextRequest) {
   const auth = await requireAdminApi();
@@ -42,6 +38,9 @@ export async function GET(request: NextRequest) {
       skip: (page - 1) * limit,
       take: limit,
       include: {
+        attachments: {
+          orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+        },
         level: {
           select: {
             id: true,
@@ -170,7 +169,10 @@ export async function POST(request: NextRequest) {
     }
 
     const formData = await request.formData();
-    const file = formData.get("file");
+    const rawFiles = [
+      ...formData.getAll("files"),
+      ...formData.getAll("file"),
+    ].filter((f): f is File => f instanceof File && f.size > 0);
     const title = String(formData.get("title") || "").trim();
     const description = String(formData.get("description") || "").trim() || null;
     const levelIdRaw = String(formData.get("levelId") || "").trim();
@@ -201,9 +203,9 @@ export async function POST(request: NextRequest) {
       parsedUsageGuide = validGuide.data as Prisma.InputJsonValue;
     }
 
-    if (!title && !(file instanceof File)) {
+    if (!title && rawFiles.length === 0) {
       return NextResponse.json(
-        { error: "Debes ingresar un título o adjuntar un archivo." },
+        { error: "Debes ingresar un título o adjuntar al menos un archivo." },
         { status: 400 }
       );
     }
@@ -247,7 +249,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if (!(file instanceof File) || file.size === 0) {
+    if (rawFiles.length === 0) {
       const resource = await prisma.resource.create({
         data: {
           levelId,
@@ -260,46 +262,21 @@ export async function POST(request: NextRequest) {
           fileSize: 0,
           usageGuide: parsedUsageGuide,
         },
+        include: { attachments: true },
       });
       return NextResponse.json({ resource }, { status: 201 });
     }
 
-    const arrayBuffer = await file.arrayBuffer();
-    const rawBuffer = Buffer.from(arrayBuffer);
-
-    const validated = await validateUploadedFile({
-      filename: file.name,
-      declaredMimeType: file.type,
-      buffer: rawBuffer,
-    });
-
-    let finalBuffer: Buffer = rawBuffer;
-    let finalExtension = validated.extension;
-    let finalMimeType = validated.mimeType;
-    let finalFileSize = validated.fileSize;
-
-    if (validated.category === "images") {
-      const aspectRatio = parseImageAspectRatio(
-        formData.get("aspectRatio"),
-        "original"
-      );
-      finalBuffer = await optimizeImageToWebp(rawBuffer, aspectRatio);
-      finalExtension = "webp";
-      finalMimeType = "image/webp";
-      finalFileSize = finalBuffer.length;
-    }
-
-    const folderMap: Record<typeof validated.category, StorageFolder> = {
-      pdf: "resources/pdf",
-      images: "resources/images",
-      documents: "resources/documents",
-    };
-
-    const stored = await storageProvider.saveFile({
-      folder: folderMap[validated.category],
-      extension: finalExtension,
-      buffer: finalBuffer,
-    });
+    const aspectRatio = parseImageAspectRatio(
+      formData.get("aspectRatio"),
+      "original"
+    );
+    const savedFiles = await Promise.all(
+      rawFiles.map((f) => processAndSaveResourceFile(f, aspectRatio))
+    );
+    const totalSize = savedFiles.reduce((sum, f) => sum + f.fileSize, 0);
+    const summaryExt =
+      savedFiles.length === 1 ? savedFiles[0].extension : "multi";
 
     const resource = await prisma.resource.create({
       data: {
@@ -307,15 +284,27 @@ export async function POST(request: NextRequest) {
         lessonId,
         toolId,
         category,
-        title: title || validated.safeOriginalName,
+        title: title || savedFiles[0].originalFilename,
         description,
-        originalFilename: validated.safeOriginalName,
-        storedFilename: stored.storedFilename,
-        storagePath: stored.storagePath,
-        mimeType: finalMimeType,
-        fileSize: finalFileSize,
-        extension: finalExtension,
+        fileSize: totalSize,
+        extension: summaryExt,
         usageGuide: parsedUsageGuide,
+        attachments: {
+          create: savedFiles.map((sf, idx) => ({
+            originalFilename: sf.originalFilename,
+            storedFilename: sf.storedFilename,
+            storagePath: sf.storagePath,
+            mimeType: sf.mimeType,
+            fileSize: sf.fileSize,
+            extension: sf.extension,
+            position: idx,
+          })),
+        },
+      },
+      include: {
+        attachments: {
+          orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+        },
       },
     });
 

@@ -159,6 +159,11 @@ export async function getPublishedLevelBySlugs(
       resources: {
         where: { deletedAt: null },
         orderBy: [{ toolPosition: "asc" }, { createdAt: "asc" }],
+        include: {
+          attachments: {
+            orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+          },
+        },
       },
     },
   });
@@ -298,6 +303,11 @@ export async function getPublishedToolBySlug(slug: string) {
       resources: {
         where: { deletedAt: null },
         orderBy: [{ toolPosition: "asc" }, { createdAt: "asc" }],
+        include: {
+          attachments: {
+            orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+          },
+        },
       },
     },
   });
@@ -349,6 +359,9 @@ export async function getPublishedCatalogResources() {
     },
     orderBy: { createdAt: "desc" },
     include: {
+      attachments: {
+        orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+      },
       level: {
         select: {
           id: true,
@@ -391,6 +404,9 @@ export async function getPublishedCatalogResources() {
       resourceCategory: r.category,
       extension: r.extension,
       fileSize: r.fileSize,
+      originalFilename: r.originalFilename,
+      storagePath: r.storagePath,
+      attachments: r.attachments,
       category: resolvedLevel ? resolvedLevel.title : "General",
       categoryOrder: resolvedLevel ? resolvedLevel.position : 999,
       courseTitle: resolvedLevel?.course.title ?? "",

@@ -7,12 +7,9 @@ import {
   resourceUpdateSchema,
   resourceUsageGuidesSchema,
 } from "@/lib/validations/schemas";
-import { validateUploadedFile } from "@/server/storage/file-validator";
-import {
-  optimizeImageToWebp,
-  parseImageAspectRatio,
-} from "@/server/storage/image-optimizer";
-import { storageProvider, type StorageFolder } from "@/server/storage/local-storage";
+import { parseImageAspectRatio } from "@/server/storage/image-optimizer";
+import { storageProvider } from "@/server/storage/local-storage";
+import { processAndSaveResourceFile } from "@/server/storage/resource-file-helper";
 
 async function validateAssociations(
   levelId: string | null,
@@ -73,6 +70,11 @@ export async function PATCH(
   try {
     const existing = await prisma.resource.findFirst({
       where: { id, deletedAt: null },
+      include: {
+        attachments: {
+          orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+        },
+      },
     });
     if (!existing) {
       return NextResponse.json(
@@ -93,7 +95,11 @@ export async function PATCH(
       const category = String(formData.get("category") || "").trim() || null;
       const externalUrlRaw = formData.get("externalUrl");
       const removeFile = String(formData.get("removeFile") || "") === "true";
-      const file = formData.get("file");
+      const removeAttachmentIdsRaw = formData.get("removeAttachmentIds");
+      const rawFiles = [
+        ...formData.getAll("files"),
+        ...formData.getAll("file"),
+      ].filter((f): f is File => f instanceof File && f.size > 0);
       const usageGuideRaw = formData.get("usageGuide");
 
       if (title.length < 2) {
@@ -125,75 +131,99 @@ export async function PATCH(
         parsedUsageGuide = validGuide.data as Prisma.InputJsonValue;
       }
 
-      const fileUpdateData: Record<string, unknown> = {};
-
-      if (file instanceof File && file.size > 0) {
-        const rawBuffer = Buffer.from(await file.arrayBuffer());
-        const validated = await validateUploadedFile({
-          filename: file.name,
-          declaredMimeType: file.type,
-          buffer: rawBuffer,
-        });
-
-        let finalBuffer: Buffer = rawBuffer;
-        let finalExtension = validated.extension;
-        let finalMimeType = validated.mimeType;
-        let finalFileSize = validated.fileSize;
-
-        if (validated.category === "images") {
-          const aspectRatio = parseImageAspectRatio(
-            formData.get("aspectRatio"),
-            "original"
+      let removeAttachmentIds: string[] = [];
+      if (
+        typeof removeAttachmentIdsRaw === "string" &&
+        removeAttachmentIdsRaw.trim()
+      ) {
+        const parsedIds = JSON.parse(removeAttachmentIdsRaw);
+        if (Array.isArray(parsedIds)) {
+          removeAttachmentIds = parsedIds.filter(
+            (x): x is string => typeof x === "string"
           );
-          finalBuffer = await optimizeImageToWebp(rawBuffer, aspectRatio);
-          finalExtension = "webp";
-          finalMimeType = "image/webp";
-          finalFileSize = finalBuffer.length;
         }
+      }
 
-        const folderMap: Record<typeof validated.category, StorageFolder> = {
-          pdf: "resources/pdf",
-          images: "resources/images",
-          documents: "resources/documents",
-        };
-
-        const stored = await storageProvider.saveFile({
-          folder: folderMap[validated.category],
-          extension: finalExtension,
-          buffer: finalBuffer,
+      if (removeAttachmentIds.length > 0) {
+        const toDelete = existing.attachments.filter((a) =>
+          removeAttachmentIds.includes(a.id)
+        );
+        await Promise.all(
+          toDelete.map((a) => storageProvider.deleteFile(a.storagePath))
+        );
+        await prisma.resourceAttachment.deleteMany({
+          where: { id: { in: removeAttachmentIds }, resourceId: id },
         });
+      }
 
-        if (existing.storagePath) {
-          await storageProvider.deleteFile(existing.storagePath);
-        }
+      const aspectRatio = parseImageAspectRatio(
+        formData.get("aspectRatio"),
+        "original"
+      );
+      const savedNewFiles =
+        rawFiles.length > 0
+          ? await Promise.all(
+              rawFiles.map((f) => processAndSaveResourceFile(f, aspectRatio))
+            )
+          : [];
 
-        Object.assign(fileUpdateData, {
-          originalFilename: validated.safeOriginalName,
-          storedFilename: stored.storedFilename,
-          storagePath: stored.storagePath,
-          mimeType: finalMimeType,
-          fileSize: finalFileSize,
-          extension: finalExtension,
+      const remainingAttachments = existing.attachments.filter(
+        (a) => !removeAttachmentIds.includes(a.id)
+      );
+      const nextPosBase = remainingAttachments.length;
+
+      if (savedNewFiles.length > 0) {
+        await prisma.resourceAttachment.createMany({
+          data: savedNewFiles.map((sf, idx) => ({
+            resourceId: id,
+            originalFilename: sf.originalFilename,
+            storedFilename: sf.storedFilename,
+            storagePath: sf.storagePath,
+            mimeType: sf.mimeType,
+            fileSize: sf.fileSize,
+            extension: sf.extension,
+            position: nextPosBase + idx,
+          })),
         });
-      } else if (removeFile) {
-        if (existing.storagePath) {
-          await storageProvider.deleteFile(existing.storagePath);
-        }
-        const nextExt =
-          typeof externalUrlRaw === "string" && externalUrlRaw.trim()
-            ? "link"
-            : existing.externalUrl
-            ? "link"
-            : "guide";
-        Object.assign(fileUpdateData, {
+      }
+
+      let clearPrimaryData: Record<string, unknown> = {};
+      let primarySize = existing.storagePath ? existing.fileSize : 0;
+      let hasPrimary = Boolean(existing.storagePath);
+
+      if (removeFile && existing.storagePath) {
+        await storageProvider.deleteFile(existing.storagePath);
+        clearPrimaryData = {
           originalFilename: null,
           storedFilename: null,
           storagePath: null,
           mimeType: null,
-          fileSize: 0,
-          extension: nextExt,
-        });
+        };
+        primarySize = 0;
+        hasPrimary = false;
       }
+
+      const totalFilesCount =
+        (hasPrimary ? 1 : 0) +
+        remainingAttachments.length +
+        savedNewFiles.length;
+      const attachmentsSize =
+        remainingAttachments.reduce((s, a) => s + a.fileSize, 0) +
+        savedNewFiles.reduce((s, a) => s + a.fileSize, 0);
+      const totalSize = primarySize + attachmentsSize;
+
+      const nextExt =
+        totalFilesCount > 1
+          ? "multi"
+          : totalFilesCount === 1
+          ? hasPrimary
+            ? existing.extension
+            : remainingAttachments[0]?.extension || savedNewFiles[0]?.extension || "guide"
+          : typeof externalUrlRaw === "string" && externalUrlRaw.trim()
+          ? "link"
+          : existing.externalUrl
+          ? "link"
+          : "guide";
 
       const resource = await prisma.resource.update({
         where: { id },
@@ -208,7 +238,14 @@ export async function PATCH(
           levelId,
           lessonId,
           toolId,
-          ...fileUpdateData,
+          fileSize: totalSize,
+          extension: nextExt,
+          ...clearPrimaryData,
+        },
+        include: {
+          attachments: {
+            orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+          },
         },
       });
 
@@ -236,18 +273,26 @@ export async function PATCH(
     if (assocErr) return assocErr;
 
     const fileClearData: Record<string, unknown> = {};
-    if (parsed.data.removeFile) {
-      if (existing.storagePath) {
-        await storageProvider.deleteFile(existing.storagePath);
-      }
+    if (parsed.data.removeFile && existing.storagePath) {
+      await storageProvider.deleteFile(existing.storagePath);
+      const attachmentsSize = existing.attachments.reduce(
+        (s, a) => s + a.fileSize,
+        0
+      );
       const nextExt =
-        parsed.data.externalUrl || existing.externalUrl ? "link" : "guide";
+        existing.attachments.length > 1
+          ? "multi"
+          : existing.attachments.length === 1
+          ? existing.attachments[0].extension
+          : parsed.data.externalUrl || existing.externalUrl
+          ? "link"
+          : "guide";
       Object.assign(fileClearData, {
         originalFilename: null,
         storedFilename: null,
         storagePath: null,
         mimeType: null,
-        fileSize: 0,
+        fileSize: attachmentsSize,
         extension: nextExt,
       });
     }
@@ -272,6 +317,11 @@ export async function PATCH(
         lessonId,
         toolId,
         ...fileClearData,
+      },
+      include: {
+        attachments: {
+          orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+        },
       },
     });
 
@@ -299,6 +349,7 @@ export async function DELETE(
   try {
     const existing = await prisma.resource.findFirst({
       where: { id, deletedAt: null },
+      include: { attachments: true },
     });
     if (!existing) {
       return NextResponse.json(
@@ -309,6 +360,11 @@ export async function DELETE(
 
     if (existing.storagePath) {
       await storageProvider.deleteFile(existing.storagePath);
+    }
+    if (existing.attachments.length > 0) {
+      await Promise.all(
+        existing.attachments.map((a) => storageProvider.deleteFile(a.storagePath))
+      );
     }
     await prisma.resource.update({
       where: { id },

@@ -5,12 +5,16 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCopy,
+  Download,
   ExternalLink,
+  FileText,
+  FolderOpen,
   Lightbulb,
   X,
   ZoomIn,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { formatBytes } from "@/lib/utils";
 
 export interface GuideImageItem {
   url: string;
@@ -26,6 +30,63 @@ export interface ResourceUsageGuide {
   promptExample?: string | null;
   steps?: string[] | null;
   images?: RawGuideImage[] | null;
+}
+
+export interface ResourceFileItem {
+  id: string;
+  filename: string;
+  extension: string;
+  fileSize: number;
+  downloadUrl: string;
+  inlineUrl?: string;
+}
+
+const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp"]);
+
+export function buildResourceFiles(res: {
+  id: string;
+  title: string;
+  extension: string;
+  fileSize: number;
+  originalFilename?: string | null;
+  storagePath?: string | null;
+  attachments?: Array<{
+    id: string;
+    originalFilename: string;
+    extension: string;
+    fileSize: number;
+  }>;
+}): ResourceFileItem[] {
+  const list: ResourceFileItem[] = [];
+  if (res.storagePath || (res.originalFilename && res.fileSize > 0)) {
+    const ext = res.extension.toLowerCase();
+    list.push({
+      id: "primary",
+      filename: res.originalFilename || `${res.title}.${res.extension}`,
+      extension: res.extension,
+      fileSize: res.fileSize,
+      downloadUrl: `/api/files/${res.id}`,
+      ...(IMAGE_EXTS.has(ext)
+        ? { inlineUrl: `/api/files/${res.id}?inline=1` }
+        : {}),
+    });
+  }
+  if (Array.isArray(res.attachments)) {
+    for (const att of res.attachments) {
+      const ext = att.extension.toLowerCase();
+      list.push({
+        id: att.id,
+        filename: att.originalFilename,
+        extension: att.extension,
+        fileSize: att.fileSize,
+        downloadUrl: `/api/files/${res.id}?attachmentId=${att.id}`,
+        ...(IMAGE_EXTS.has(ext)
+          ? { inlineUrl: `/api/files/${res.id}?attachmentId=${att.id}&inline=1` }
+          : {}),
+      });
+    }
+  }
+  return list;
 }
 
 export function normalizeGuideImages(images: unknown): GuideImageItem[] {
@@ -45,7 +106,8 @@ export function normalizeGuideImages(images: unknown): GuideImageItem[] {
         const g = item as GuideImageItem;
         return {
           url: g.url.trim(),
-          caption: typeof g.caption === "string" ? g.caption.trim() || null : null,
+          caption:
+            typeof g.caption === "string" ? g.caption.trim() || null : null,
         };
       }
       return null;
@@ -82,9 +144,11 @@ export function hasUsageGuideContent(guide: unknown): boolean {
 export function ResourceUsageButton({
   resourceTitle,
   usageGuide,
+  files = [],
 }: {
   resourceTitle: string;
   usageGuide: unknown;
+  files?: ResourceFileItem[];
 }) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -118,7 +182,7 @@ export function ResourceUsageButton({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [lightboxIndex, images.length]);
 
-  if (guides.length === 0 || !guide) return null;
+  if (guides.length === 0 && files.length <= 1) return null;
 
   async function handleCopyPrompt() {
     if (!guide?.promptExample) return;
@@ -145,7 +209,9 @@ export function ResourceUsageButton({
         <Lightbulb className="h-3.5 w-3.5" />
         {guides.length > 1
           ? `Ejemplos de uso (${guides.length})`
-          : "Ejemplo de uso"}
+          : guides.length === 1
+          ? "Ejemplo de uso"
+          : `Ver archivos (${files.length})`}
       </button>
 
       {open && (
@@ -201,7 +267,67 @@ export function ResourceUsageButton({
             )}
 
             <div className="flex-1 space-y-5 overflow-y-auto p-6">
-              {(guide.toolName || guide.toolUrl) && (
+              {files.length > 0 && (
+                <div>
+                  <h4 className="mb-2.5 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#64748B]">
+                    <FolderOpen className="h-3.5 w-3.5 text-[#2563EB]" />
+                    Archivos del recurso ({files.length})
+                  </h4>
+                  <div className="space-y-2">
+                    {files.map((f) => (
+                      <div
+                        key={f.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-[#F8FAFC] p-3"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          {f.inlineUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={f.inlineUrl}
+                              alt={f.filename}
+                              className="h-11 w-11 shrink-0 rounded-lg border border-slate-200 object-cover bg-white"
+                            />
+                          ) : (
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white text-[#2563EB] ring-1 ring-slate-200">
+                              <FileText className="h-4 w-4" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-[#0F172A]">
+                              {f.filename}
+                            </p>
+                            <p className="text-[11px] text-[#64748B]">
+                              {f.extension.toUpperCase()} ·{" "}
+                              {formatBytes(f.fileSize)}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          {f.inlineUrl && (
+                            <a
+                              href={f.inlineUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0F172A] ring-1 ring-slate-200 hover:bg-slate-50"
+                            >
+                              Ver
+                            </a>
+                          )}
+                          <a
+                            href={f.downloadUrl}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            Descargar
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {guide && (guide.toolName || guide.toolUrl) && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#BAE6FD] bg-[#EFF6FF]/60 p-4">
                   <div>
                     <p className="text-xs font-medium text-[#64748B]">
@@ -225,7 +351,7 @@ export function ResourceUsageButton({
                 </div>
               )}
 
-              {guide.summary && (
+              {guide?.summary && (
                 <div>
                   <h4 className="mb-1 text-xs font-bold uppercase tracking-wide text-[#64748B]">
                     Descripción del ejemplo
@@ -257,7 +383,7 @@ export function ResourceUsageButton({
                 </div>
               )}
 
-              {guide.promptExample && (
+              {guide?.promptExample && (
                 <div>
                   <div className="mb-1.5 flex items-center justify-between">
                     <h4 className="text-xs font-bold uppercase tracking-wide text-[#64748B]">
@@ -306,7 +432,9 @@ export function ResourceUsageButton({
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={img.url}
-                            alt={img.caption || `Paso ${idx + 1} - ${resourceTitle}`}
+                            alt={
+                              img.caption || `Paso ${idx + 1} - ${resourceTitle}`
+                            }
                             className="aspect-video w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
                           />
                           <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-lg bg-slate-900/75 px-2 py-1 text-[11px] font-semibold text-white opacity-90 transition-opacity group-hover:opacity-100">

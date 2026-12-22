@@ -77,6 +77,14 @@ function createEmptyGuide(): GuideFormItem {
   };
 }
 
+interface ResourceAttachmentItem {
+  id: string;
+  originalFilename: string;
+  mimeType: string;
+  fileSize: number;
+  extension: string;
+}
+
 interface ResourceItem {
   id: string;
   levelId: string | null;
@@ -91,6 +99,7 @@ interface ResourceItem {
   mimeType: string | null;
   fileSize: number;
   extension: string;
+  attachments?: ResourceAttachmentItem[];
   createdAt: string;
   level: {
     id: string;
@@ -121,7 +130,7 @@ export default function AdminResourcesPage() {
   // Upload / Create modal
   const [uploadOpen, setUploadOpen] = useState(false);
   const [resourceMode, setResourceMode] = useState<"file" | "link">("file");
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [externalUrl, setExternalUrl] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -144,8 +153,9 @@ export default function AdminResourcesPage() {
   const [editLessonId, setEditLessonId] = useState("");
   const [editToolId, setEditToolId] = useState("");
   const [editCategory, setEditCategory] = useState("");
-  const [editFile, setEditFile] = useState<File | null>(null);
+  const [editFiles, setEditFiles] = useState<File[]>([]);
   const [editRemoveFile, setEditRemoveFile] = useState(false);
+  const [editRemoveAttachmentIds, setEditRemoveAttachmentIds] = useState<string[]>([]);
   const [editFileAspect, setEditFileAspect] =
     useState<ImageAspectOption>("original");
   const [savingEdit, setSavingEdit] = useState(false);
@@ -305,7 +315,7 @@ export default function AdminResourcesPage() {
 
   function openUploadModal(initialMode: "file" | "link" = "file") {
     setResourceMode(initialMode);
-    setFile(null);
+    setFiles([]);
     setExternalUrl("");
     setTitle("");
     setDescription("");
@@ -342,9 +352,9 @@ export default function AdminResourcesPage() {
         if (!res.ok) throw new Error(data.error || "Error al guardar enlace.");
       } else {
         const fd = new FormData();
-        if (file) fd.append("file", file);
+        files.forEach((f) => fd.append("files", f));
         fd.append("aspectRatio", fileAspect);
-        fd.append("title", title || file?.name || "");
+        fd.append("title", title || files[0]?.name || "");
         fd.append("description", description);
         if (levelId) fd.append("levelId", levelId);
         if (lessonId) fd.append("lessonId", lessonId);
@@ -380,8 +390,9 @@ export default function AdminResourcesPage() {
     setEditLessonId(r.lessonId || "");
     setEditToolId(r.toolId || "");
     setEditCategory(r.category || "");
-    setEditFile(null);
+    setEditFiles([]);
     setEditRemoveFile(false);
+    setEditRemoveAttachmentIds([]);
     setEditFileAspect("original");
     resetGuideFields(r.usageGuide);
   }
@@ -395,7 +406,11 @@ export default function AdminResourcesPage() {
       const usageGuide = buildUsageGuidePayload();
       let res: Response;
 
-      if (editFile || editRemoveFile) {
+      if (
+        editFiles.length > 0 ||
+        editRemoveFile ||
+        editRemoveAttachmentIds.length > 0
+      ) {
         const fd = new FormData();
         fd.append("title", editTitle);
         fd.append("description", editDescription);
@@ -407,12 +422,18 @@ export default function AdminResourcesPage() {
         fd.append("toolId", editToolId);
         fd.append("category", editCategory);
         if (usageGuide) fd.append("usageGuide", JSON.stringify(usageGuide));
-        if (editFile) {
-          fd.append("file", editFile);
+        editFiles.forEach((f) => fd.append("files", f));
+        if (editFiles.length > 0) {
           fd.append("aspectRatio", editFileAspect);
         }
         if (editRemoveFile) {
           fd.append("removeFile", "true");
+        }
+        if (editRemoveAttachmentIds.length > 0) {
+          fd.append(
+            "removeAttachmentIds",
+            JSON.stringify(editRemoveAttachmentIds)
+          );
         }
         res = await fetch(`/api/admin/resources/${editing.id}`, {
           method: "PATCH",
@@ -923,28 +944,63 @@ export default function AdminResourcesPage() {
 
             <form onSubmit={handleCreateResource} className="space-y-4">
               {resourceMode === "file" ? (
-                <div>
-                  <label className="mb-1 block text-sm font-medium text-[#0F172A]">
-                    Archivo (opcional, máx. 20 MB — imágenes se optimizan a WebP)
+                <div className="space-y-2.5">
+                  <label className="block text-sm font-medium text-[#0F172A]">
+                    Archivos adjuntos (opcional, máx. 20 MB c/u — puedes elegir varios, imágenes se optimizan a WebP)
                   </label>
-                  <div className="mb-2">
-                    <ImageAspectSelector
-                      value={fileAspect}
-                      onChange={setFileAspect}
-                    />
-                  </div>
-                  <input
-                    type="file"
-                    accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.xlsx,.pptx,.txt"
-                    onChange={(e) => {
-                      const selected = e.target.files?.[0] || null;
-                      setFile(selected);
-                      if (selected && !title) {
-                        setTitle(selected.name.replace(/\.[^.]+$/, ""));
-                      }
-                    }}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                  <ImageAspectSelector
+                    value={fileAspect}
+                    onChange={setFileAspect}
                   />
+                  <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-[#F8FAFC] px-4 py-3 text-xs font-semibold text-[#2563EB] hover:bg-[#EFF6FF]/60">
+                    <UploadCloud className="h-4 w-4" />
+                    Seleccionar uno o varios archivos (PDF, imágenes, Word, Excel...)
+                    <input
+                      type="file"
+                      multiple
+                      accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.xlsx,.pptx,.txt"
+                      className="hidden"
+                      onChange={(e) => {
+                        const selected = Array.from(e.target.files || []);
+                        if (selected.length === 0) return;
+                        setFiles((prev) => [...prev, ...selected]);
+                        if (!title && selected[0]) {
+                          setTitle(selected[0].name.replace(/\.[^.]+$/, ""));
+                        }
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                  {files.length > 0 && (
+                    <div className="space-y-1.5">
+                      {files.map((f, idx) => (
+                        <div
+                          key={`${f.name}-${idx}`}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-semibold text-[#0F172A]">
+                              {f.name}
+                            </p>
+                            <p className="text-[11px] text-[#64748B]">
+                              {formatBytes(f.size)}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFiles((prev) =>
+                                prev.filter((_, i) => i !== idx)
+                              )
+                            }
+                            className="rounded-lg p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div>
@@ -1079,7 +1135,9 @@ export default function AdminResourcesPage() {
                     ? "Guardando..."
                     : resourceMode === "link"
                     ? "Guardar enlace"
-                    : file
+                    : files.length > 1
+                    ? `Subir ${files.length} archivos`
+                    : files.length === 1
                     ? "Subir archivo"
                     : "Guardar recurso"}
                 </button>
@@ -1111,13 +1169,13 @@ export default function AdminResourcesPage() {
                   {error}
                 </div>
               )}
-              {/* Attached file view / replace / delete */}
+              {/* Attached files view / add / delete */}
               <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-[#F8FAFC] p-4">
                 <label className="block text-sm font-medium text-[#0F172A]">
-                  Archivo adjunto (opcional — imágenes se optimizan a WebP)
+                  Archivos adjuntos (opcional — puedes subir varios, imágenes se optimizan a WebP)
                 </label>
 
-                {editing.fileSize > 0 && !editRemoveFile && !editFile && (
+                {editing.originalFilename && !editRemoveFile && (
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3">
                     <div className="flex min-w-0 items-center gap-3">
                       {["jpg", "jpeg", "png", "webp"].includes(
@@ -1132,12 +1190,10 @@ export default function AdminResourcesPage() {
                       )}
                       <div className="min-w-0">
                         <p className="truncate text-xs font-semibold text-[#0F172A]">
-                          {editing.originalFilename ||
-                            `${editing.title}.${editing.extension}`}
+                          {editing.originalFilename}
                         </p>
                         <p className="text-[11px] text-[#64748B]">
-                          {editing.extension.toUpperCase()} ·{" "}
-                          {formatBytes(editing.fileSize)}
+                          {editing.extension.toUpperCase()}
                         </p>
                       </div>
                     </div>
@@ -1154,26 +1210,65 @@ export default function AdminResourcesPage() {
                         className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold text-red-600 hover:bg-red-50"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                        Eliminar archivo
+                        Quitar
                       </button>
                     </div>
                   </div>
                 )}
 
-                {editRemoveFile && !editFile && (
-                  <div className="flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                    <span>
-                      El archivo actual se eliminará al guardar los cambios.
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setEditRemoveFile(false)}
-                      className="font-semibold underline"
-                    >
-                      Deshacer
-                    </button>
-                  </div>
-                )}
+                {editing.attachments &&
+                  editing.attachments.length > 0 &&
+                  editing.attachments
+                    .filter((att) => !editRemoveAttachmentIds.includes(att.id))
+                    .map((att) => (
+                      <div
+                        key={att.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          {["jpg", "jpeg", "png", "webp"].includes(
+                            att.extension.toLowerCase()
+                          ) && (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={`/api/files/${editing.id}?attachmentId=${att.id}&inline=1`}
+                              alt={att.originalFilename}
+                              className="h-12 w-12 shrink-0 rounded-lg border border-slate-200 object-cover"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-[#0F172A]">
+                              {att.originalFilename}
+                            </p>
+                            <p className="text-[11px] text-[#64748B]">
+                              {att.extension.toUpperCase()} ·{" "}
+                              {formatBytes(att.fileSize)}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <a
+                            href={`/api/files/${editing.id}?attachmentId=${att.id}`}
+                            className="rounded-lg px-2.5 py-1 text-xs font-semibold text-[#2563EB] hover:bg-[#EFF6FF]"
+                          >
+                            Descargar
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditRemoveAttachmentIds((prev) => [
+                                ...prev,
+                                att.id,
+                              ])
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold text-red-600 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Quitar
+                          </button>
+                        </div>
+                      </div>
+                    ))}
 
                 <ImageAspectSelector
                   value={editFileAspect}
@@ -1182,33 +1277,46 @@ export default function AdminResourcesPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-50">
                     <UploadCloud className="h-4 w-4 text-[#2563EB]" />
-                    {editing.fileSize > 0 && !editRemoveFile
-                      ? "Reemplazar archivo"
-                      : "Subir archivo"}
+                    Agregar archivos (PDF, imágenes, Word...)
                     <input
                       type="file"
+                      multiple
                       accept=".pdf,.jpg,.jpeg,.png,.webp,.docx,.xlsx,.pptx,.txt"
                       className="hidden"
                       onChange={(e) => {
-                        const selected = e.target.files?.[0] || null;
-                        setEditFile(selected);
-                        if (selected) setEditRemoveFile(false);
+                        const selected = Array.from(e.target.files || []);
+                        if (selected.length === 0) return;
+                        setEditFiles((prev) => [...prev, ...selected]);
+                        e.target.value = "";
                       }}
                     />
                   </label>
-                  {editFile && (
-                    <span className="inline-flex items-center gap-2 rounded-lg bg-[#EFF6FF] px-2.5 py-1 text-xs font-medium text-[#2563EB]">
-                      Nuevo: {editFile.name}
-                      <button
-                        type="button"
-                        onClick={() => setEditFile(null)}
-                        className="text-slate-500 hover:text-slate-800"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </span>
-                  )}
                 </div>
+                {editFiles.length > 0 && (
+                  <div className="space-y-1.5">
+                    {editFiles.map((f, idx) => (
+                      <div
+                        key={`${f.name}-${idx}`}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[#BAE6FD] bg-[#EFF6FF]/60 px-3 py-1.5 text-xs"
+                      >
+                        <span className="truncate font-medium text-[#2563EB]">
+                          Nuevo: {f.name} ({formatBytes(f.size)})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditFiles((prev) =>
+                              prev.filter((_, i) => i !== idx)
+                            )
+                          }
+                          className="text-slate-500 hover:text-red-600"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {editing.externalUrl !== null && (

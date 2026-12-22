@@ -2,7 +2,10 @@
 
 import { Download, ExternalLink, FileText, FolderOpen, Link2 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { ResourceUsageButton } from "@/components/public/ResourceUsageButton";
+import {
+  buildResourceFiles,
+  ResourceUsageButton,
+} from "@/components/public/ResourceUsageButton";
 import { formatBytes } from "@/lib/utils";
 
 export interface PublicCatalogResource {
@@ -14,13 +17,19 @@ export interface PublicCatalogResource {
   resourceCategory?: string | null;
   extension: string;
   fileSize: number;
+  originalFilename?: string | null;
+  storagePath?: string | null;
+  attachments?: Array<{
+    id: string;
+    originalFilename: string;
+    extension: string;
+    fileSize: number;
+  }>;
   category: string;
   categoryOrder: number;
   courseTitle: string;
   lessonTitle: string | null;
 }
-
-const IMAGE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp"]);
 
 export function CatalogResourcesSection({
   resources,
@@ -133,22 +142,25 @@ export function CatalogResourcesSection({
 
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 {group.items.map((res) => {
+                  const resFiles = buildResourceFiles(res);
                   const isLink = Boolean(res.externalUrl);
-                  const hasFile = !isLink && res.extension !== "guide" && res.fileSize > 0;
-                  const isImage = IMAGE_EXTENSIONS.has(
-                    res.extension.toLowerCase()
-                  );
+                  const hasSingleFile =
+                    !isLink && resFiles.length === 1 && res.extension !== "guide";
+                  const hasMultipleFiles = !isLink && resFiles.length > 1;
+                  const firstImage = resFiles.find((f) => Boolean(f.inlineUrl));
+                  const isImage =
+                    resFiles.length === 1 && Boolean(firstImage);
                   return (
                     <div
                       key={res.id}
                       className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition-all hover:border-[#BAE6FD] hover:shadow-md"
                     >
                       <div className="flex items-start gap-3.5">
-                        {isImage ? (
+                        {firstImage ? (
                           <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
-                              src={`/api/files/${res.id}?inline=1`}
+                              src={firstImage.inlineUrl}
                               alt={res.title}
                               className="h-full w-full object-cover"
                             />
@@ -179,9 +191,15 @@ export function CatalogResourcesSection({
                               </span>
                             )}
                             <span className="rounded-md bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-semibold uppercase text-[#2563EB]">
-                              {isLink ? "ENLACE" : res.extension === "guide" ? "GUÍA" : res.extension}
+                              {isLink
+                                ? "ENLACE"
+                                : hasMultipleFiles
+                                ? `${resFiles.length} ARCHIVOS`
+                                : res.extension === "guide"
+                                ? "GUÍA"
+                                : res.extension}
                             </span>
-                            {hasFile && (
+                            {(hasSingleFile || hasMultipleFiles) && (
                               <span className="text-xs text-[#64748B]">
                                 {formatBytes(res.fileSize)}
                               </span>
@@ -198,10 +216,11 @@ export function CatalogResourcesSection({
                           <ResourceUsageButton
                             resourceTitle={res.title}
                             usageGuide={res.usageGuide}
+                            files={resFiles}
                           />
-                          {isImage && (
+                          {isImage && firstImage?.inlineUrl && (
                             <a
-                              href={`/api/files/${res.id}?inline=1`}
+                              href={firstImage.inlineUrl}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#0F172A] ring-1 ring-slate-200 hover:bg-slate-50"
@@ -219,9 +238,9 @@ export function CatalogResourcesSection({
                               <ExternalLink className="h-3.5 w-3.5" />
                               Abrir enlace
                             </a>
-                          ) : hasFile ? (
+                          ) : hasSingleFile && resFiles[0] ? (
                             <a
-                              href={`/api/files/${res.id}`}
+                              href={resFiles[0].downloadUrl}
                               className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8]"
                             >
                               <Download className="h-3.5 w-3.5" />

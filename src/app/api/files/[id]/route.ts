@@ -114,20 +114,38 @@ export async function GET(
       );
     }
 
-    if (resource.externalUrl && !resource.storagePath) {
+    const attachmentId = request.nextUrl.searchParams.get("attachmentId")?.trim();
+    let targetPath = resource.storagePath;
+    let targetMime = resource.mimeType || "application/octet-stream";
+    let targetFilename = resource.originalFilename || "archivo";
+
+    if (attachmentId) {
+      const attachment = await prisma.resourceAttachment.findFirst({
+        where: { id: attachmentId, resourceId: resource.id },
+      });
+      if (!attachment) {
+        return NextResponse.json(
+          { error: "Archivo adjunto no encontrado." },
+          { status: 404 }
+        );
+      }
+      targetPath = attachment.storagePath;
+      targetMime = attachment.mimeType;
+      targetFilename = attachment.originalFilename;
+    } else if (resource.externalUrl && !resource.storagePath) {
       return NextResponse.redirect(resource.externalUrl);
     }
 
-    if (!resource.storagePath) {
+    if (!targetPath) {
       return NextResponse.json(
         { error: "Archivo no disponible." },
         { status: 404 }
       );
     }
 
-    const buffer = await storageProvider.readFile(resource.storagePath);
-    const mimeType = resource.mimeType || "application/octet-stream";
-    const originalFilename = resource.originalFilename || "archivo";
+    const buffer = await storageProvider.readFile(targetPath);
+    const mimeType = targetMime;
+    const originalFilename = targetFilename;
     const inline = request.nextUrl.searchParams.get("inline") === "1";
     const dispositionType =
       inline && mimeType.startsWith("image/") ? "inline" : "attachment";
